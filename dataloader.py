@@ -6,66 +6,114 @@ from torch.utils import data
 import numpy as np
 import random
 
-NOISY_DATABASE_TRAIN = '/data/ssd0/xiaobin.rong/Datasets/DNS3/train_noisy'
-NOISY_DATABASE_VALID = '/data/ssd0/xiaobin.rong/Datasets/DNS3/dev_noisy'
+# NOISY_DATABASE_TRAIN = '/mnt/data/wxl/SEtrain-plus/Datasets/DNS3/train_noisy'
+# NOISY_DATABASE_VALID = '/mnt/data/wxl/SEtrain-plus/Datasets/DNS3/dev_noisy'
+NOISY_DATABASE_TRAIN = '/mnt/data/wxl/VoiceBank-DEMAND/16k/train_noisy_28spk'
+NOISY_DATABASE_VALID = '/mnt/data/wxl/VoiceBank-DEMAND/16k/val_noisy_28spk'
+
 
 class DNS3Dataset(torch.utils.data.Dataset):
     def __init__(
-        self,
-        fs=16000,
-        length_in_seconds=8,
-        num_data_tot=720000,
-        num_data_per_epoch=40000,
-        random_start_point=False,
-        train=True
+            self,
+            fs=16000,
+            length_in_seconds=2,
+            num_data_tot=10000,
+            num_data_per_epoch=10000,
+            random_start_point=True,
+            train=True,
+            noisy_dir=None,
+            clean_dir=None
     ):
-        if train:
-            print("You are using this DNS3 training data:", NOISY_DATABASE_TRAIN)
-        else:
-            print("You are using this DNS3 validation data:", NOISY_DATABASE_VALID)
-        self.noisy_database_train = sorted(librosa.util.find_files(NOISY_DATABASE_TRAIN, ext='wav'))[:num_data_tot]
-        self.noisy_database_valid = sorted(librosa.util.find_files(NOISY_DATABASE_VALID, ext='wav'))
-        self.L = int(length_in_seconds * fs)
+        if noisy_dir is None:
+            if train:
+                noisy_dir = '/mnt/data/wxl/VoiceBank-DEMAND/16k/train_noisy_28spk'
+            else:
+                noisy_dir = '/mnt/data/wxl/VoiceBank-DEMAND/16k/val_noisy_28spk'
+        if clean_dir is None:
+            clean_dir = noisy_dir.replace('noisy', 'clean')
+
+        print(f"You are using this {'training' if train else 'validation'} data: {noisy_dir}")
+
+        # 1. 找到所有noisy文件
+        noisy_list = sorted(librosa.util.find_files(noisy_dir, ext='wav'))
+        # 2. 过滤掉小于目标长度的音频
+        min_len = int(length_in_seconds * fs)
+        filtered_noisy = []
+        filtered_clean = []
+        for nfile in noisy_list:
+            try:
+                info = sf.info(nfile)
+                if info.frames >= min_len:
+                    filtered_noisy.append(nfile)
+                    filtered_clean.append(nfile.replace('noisy', 'clean'))
+            except Exception as e:
+                print(f"Error reading {nfile}: {e}")
+
+        self.noisy_database = filtered_noisy[:num_data_tot]
+        self.clean_database = filtered_clean[:num_data_tot]
+        self.L = min_len
         self.random_start_point = random_start_point
         self.fs = fs
         self.length_in_seconds = length_in_seconds
         self.num_data_per_epoch = num_data_per_epoch
         self.train = train
-        
+
+        self.sample_indices = None
+        if self.train:
+            self.sample_data_per_epoch()
+
     def sample_data_per_epoch(self):
-        self.noisy_data_train = random.sample(self.noisy_database_train, self.num_data_per_epoch)
+        n = min(len(self.noisy_database), self.num_data_per_epoch)
+        self.sample_indices = random.sample(range(len(self.noisy_database)), n)
+
+    def pad_to_length(self, wav, target_length):
+        if len(wav) >= target_length:
+            return wav[:target_length]
+        else:
+            return np.pad(wav, (0, target_length - len(wav)), mode='constant')
 
     def __getitem__(self, idx):
         if self.train:
-            noisy_list = self.noisy_data_train
+            file_idx = self.sample_indices[idx]
         else:
-            noisy_list = self.noisy_database_valid
+            file_idx = idx
 
-        if self.random_start_point:
-            Begin_S = int(np.random.uniform(0, 10 - self.length_in_seconds)) * self.fs
-            noisy, _ = sf.read(noisy_list[idx], dtype='float32',start= Begin_S,stop = Begin_S + self.L)
-            clean, _ = sf.read(noisy_list[idx].replace('noisy', 'clean'), dtype='float32',start=Begin_S, stop=Begin_S + self.L)
+        noisy_path = self.noisy_database[file_idx]
+        clean_path = self.clean_database[file_idx]
 
+        info = sf.info(noisy_path)
+        total_len = info.frames
+        target_len = self.L
+
+        # 随机起点切片
+        if self.random_start_point and total_len > target_len:
+            max_start = total_len - target_len
+            begin = np.random.randint(0, max_start + 1)
+            noisy, _ = sf.read(noisy_path, dtype='float32', start=begin, stop=begin + target_len)
+            clean, _ = sf.read(clean_path, dtype='float32', start=begin, stop=begin + target_len)
+            real_len = target_len  # 经过过滤，必然够长
         else:
-            noisy, _ = sf.read(noisy_list[idx], dtype='float32',start= 0, stop = self.L) 
-            clean, _ = sf.read(noisy_list[idx].replace('noisy', 'clean'), dtype='float32', start=0, stop=self.L)
+            noisy, _ = sf.read(noisy_path, dtype='float32', start=0, stop=target_len)
+            clean, _ = sf.read(clean_path, dtype='float32', start=0, stop=target_len)
+            real_len = min(total_len, target_len)
 
-        return noisy, clean
+        noisy = self.pad_to_length(noisy, target_len)
+        clean = self.pad_to_length(clean, target_len)
+        return torch.from_numpy(noisy), torch.from_numpy(clean), real_len
 
     def __len__(self):
         if self.train:
-            return self.num_data_per_epoch
+            return len(self.sample_indices)
         else:
-            return len(self.noisy_database_valid)
+            return len(self.noisy_database)
 
 
-if __name__=='__main__':
-    from tqdm import tqdm 
+if __name__ == '__main__':
+    from tqdm import tqdm
     from omegaconf import OmegaConf
-    
+
     config = OmegaConf.load('configs/cfg_train.yaml')
 
-        
     train_dataset = DNS3Dataset(**config['train_dataset'])
     train_dataloader = data.DataLoader(train_dataset, **config['train_dataloader'])
     train_dataloader.dataset.sample_data_per_epoch()
