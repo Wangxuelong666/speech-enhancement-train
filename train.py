@@ -10,15 +10,27 @@ from omegaconf import OmegaConf
 from tqdm import tqdm
 from glob import glob
 from pesq import pesq
+from utils import calculate_pesq_safe
 from joblib import Parallel, delayed
 import soundfile as sf
 import torch.distributed as dist
 from torch.utils.tensorboard import SummaryWriter
 from distributed_utils import reduce_value
 
-from models.gtcrn_end2end import GTCRN as Model
-from loss_factory import HybridLoss as Loss
-from dataloader_dns3 import DNS3Dataset as Dataset
+# from models.gtcrn_end2end import GTCRN as Model
+# from models.gtcrn_end2end_half_bs import GTCRN_Half as Model
+# from models.gtcrn_end2end_7_5 import GTCRN_TLS as Model
+# from models.gtcrn_end2end_7_2 import GTCRN as Model
+# from models.gtcrn_end2end_learnable2 import GTCRN as Model
+# from models.gtcrn_end2end_tvconv import GTCRN_TVConv as Model
+from models.gtcrn_end2end_skip import GTCRN as Model
+from loss_factory import HybridLoss_Mask as Loss
+# from loss_factory import HybridLoss_Mask_pesq as Loss
+# from loss_factory import HybridLoss_Mask_relu as Loss
+# from loss_factory import HybridLoss_Mask_pesq_relu as Loss
+# from loss_factory import MultiResolutionSTFTLoss as Loss
+from dataloader import DNS3Dataset as Dataset
+# from vctk_demand_dataloader import VCTKDEMANDDataset as Dataset
 from scheduler import LinearWarmupCosineAnnealingLR as WarmupLR
 
 seed = 43
@@ -28,6 +40,8 @@ np.random.seed(seed)
 torch.manual_seed(seed)
 torch.cuda.manual_seed(seed)
 torch.cuda.manual_seed_all(seed)
+
+
 # torch.backends.cudnn.deterministic = True
 
 
@@ -41,7 +55,7 @@ def run(rank, config, args):
 
     args.rank = rank
     args.device = torch.device(rank)
-    
+
     collate_fn = Dataset.collate_fn if hasattr(Dataset, "collate_fn") else None
     # config['train_dataloader']['batch_size'] = config['train_dataloader']['batch_size'] // args.world_size
     shuffle = False if args.world_size > 1 else True
@@ -49,19 +63,20 @@ def run(rank, config, args):
     train_dataset = Dataset(**config['train_dataset'])
     train_sampler = torch.utils.data.distributed.DistributedSampler(train_dataset) if args.world_size > 1 else None
     train_dataloader = torch.utils.data.DataLoader(dataset=train_dataset,
-                                                    sampler=train_sampler,
-                                                    **config['train_dataloader'],
-                                                    shuffle=shuffle,
-                                                    collate_fn=collate_fn)
-    
+                                                   sampler=train_sampler,
+                                                   **config['train_dataloader'],
+                                                   shuffle=shuffle,
+                                                   collate_fn=collate_fn)
+
     validation_dataset = Dataset(**config['validation_dataset'])
-    validation_sampler = torch.utils.data.distributed.DistributedSampler(validation_dataset) if args.world_size > 1 else None
+    validation_sampler = torch.utils.data.distributed.DistributedSampler(
+        validation_dataset) if args.world_size > 1 else None
     validation_dataloader = torch.utils.data.DataLoader(dataset=validation_dataset,
                                                         sampler=validation_sampler,
-                                                        **config['validation_dataloader'], 
+                                                        **config['validation_dataloader'],
                                                         shuffle=False,
                                                         collate_fn=collate_fn)
-        
+
     model = Model(**config['network_config']).to(args.device)
 
     if args.world_size > 1:
@@ -72,11 +87,11 @@ def run(rank, config, args):
     # scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, **config['scheduler']['kwargs'])
     # scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, **config['scheduler']['kwargs'])
     scheduler = WarmupLR(optimizer, **config['scheduler']['kwargs'])
-    
+
     loss_func = Loss(**config['loss']).to(args.device)
 
-    trainer = Trainer(config=config, model=model,optimizer=optimizer, scheduler=scheduler, loss_func=loss_func,
-                      train_dataloader=train_dataloader, validation_dataloader=validation_dataloader, 
+    trainer = Trainer(config=config, model=model, optimizer=optimizer, scheduler=scheduler, loss_func=loss_func,
+                      train_dataloader=train_dataloader, validation_dataloader=validation_dataloader,
                       train_sampler=train_sampler, args=args)
 
     trainer.train()
@@ -112,7 +127,7 @@ class Trainer:
 
         if not self.resume:
             self.exp_path = self.trainer_config['exp_path'] + '_' + datetime.now().strftime("%Y-%m-%d-%Hh%Mm")
- 
+
         else:
             self.exp_path = self.trainer_config['exp_path'] + '_' + self.trainer_config['resume_datetime']
 
@@ -125,7 +140,7 @@ class Trainer:
         os.makedirs(self.checkpoint_path, exist_ok=True)
         os.makedirs(self.sample_path, exist_ok=True)
         os.makedirs(self.code_path, exist_ok=True)
-        
+
         # save the config and codes
         if self.rank == 0:
             data = OmegaConf.create(config)
@@ -183,19 +198,19 @@ class Trainer:
             self.train_dataloader.dataset.sample_data_per_epoch()
         self.train_bar = tqdm(self.train_dataloader, ncols=110)
 
-        for step, (noisy, clean) in enumerate(self.train_bar, 1):
+        for step, (noisy, clean, _) in enumerate(self.train_bar, 1):
             noisy = noisy.to(self.device)
-            clean = clean.to(self.device)  
-            
+            clean = clean.to(self.device)
+
             enhanced = self.model(noisy)
-                
+
             loss = self.loss_func(enhanced, clean)
             if self.world_size > 1:
                 loss = reduce_value(loss)
             total_loss += loss.item()
 
             self.train_bar.desc = '   train[{}/{}][{}]'.format(
-                epoch, self.epochs + self.start_epoch-1, datetime.now().strftime("%Y-%m-%d-%H:%M"))
+                epoch, self.epochs + self.start_epoch - 1, datetime.now().strftime("%Y-%m-%d-%H:%M"))
 
             self.train_bar.postfix = 'train_loss={:.3f}'.format(total_loss / step)
 
@@ -214,17 +229,16 @@ class Trainer:
             self.writer.add_scalars('lr', {'lr': self.optimizer.param_groups[0]['lr']}, epoch)
             self.writer.add_scalars('train_loss', {'train_loss': total_loss / step}, epoch)
 
-
     @torch.inference_mode()
     def _validation_epoch(self, epoch):
         total_loss = 0
         total_pesq_score = 0
 
         self.validation_bar = tqdm(self.validation_dataloader, ncols=123)
-        for step, (noisy, clean) in enumerate(self.validation_bar, 1):
+        for step, (noisy, clean, real_len) in enumerate(self.validation_bar, 1):
             noisy = noisy.to(self.device)
-            clean = clean.to(self.device)  
-            
+            clean = clean.to(self.device)
+
             enhanced = self.model(noisy)
 
             loss = self.loss_func(enhanced, clean)
@@ -234,17 +248,28 @@ class Trainer:
 
             clean = clean.cpu().numpy()
             enhanced = enhanced.detach().cpu().numpy()
+            real_len_list = real_len.cpu().numpy()
+
+            # 1. 使用我們新的安全函式
             pesq_score_batch = Parallel(n_jobs=-1)(
-                delayed(pesq)(16000, c, e, 'wb') for c, e in zip(clean, enhanced))
-            pesq_score = torch.tensor(pesq_score_batch, device=self.device).mean()
-            if self.world_size > 1:
-                pesq_score = reduce_value(pesq_score)
-            total_pesq_score += pesq_score
-            
-            if self.rank == 0 and (epoch==1 or epoch %10 == 0) and step <= 3:
+                delayed(calculate_pesq_safe)(c[:L], e[:L]) for c, e, L in zip(clean, enhanced, real_len_list))
+
+            # 2. 過濾掉計算失敗的 None 值
+            valid_pesq_scores = [score for score in pesq_score_batch if score is not None]
+
+            # 3. 只在有有效分數時才計算平均值
+            if valid_pesq_scores:
+                pesq_score = torch.tensor(valid_pesq_scores, device=self.device).mean()
+                if self.world_size > 1:
+                    pesq_score = reduce_value(pesq_score)
+                total_pesq_score += pesq_score
+            # 如果 valid_pesq_scores 為空 (整個批次都計算失敗)，我們就不更新 total_pesq_score
+
+            if self.rank == 0 and (epoch == 1 or epoch % 10 == 0) and step <= 3:
                 noisy_path = os.path.join(self.sample_path, 'sample_{}_noisy.wav'.format(step))
                 clean_path = os.path.join(self.sample_path, 'sample_{}_clean.wav'.format(step))
-                enhanced_path = os.path.join(self.sample_path, 'sample_{}_enh_epoch{}.wav'.format(step, str(epoch).zfill(3)))
+                enhanced_path = os.path.join(self.sample_path,
+                                             'sample_{}_enh_epoch{}.wav'.format(step, str(epoch).zfill(3)))
                 if not os.path.exists(noisy_path):
                     noisy = noisy.cpu().numpy()
                     sf.write(noisy_path, noisy[0], samplerate=self.config['samplerate'])
@@ -253,7 +278,7 @@ class Trainer:
                 sf.write(enhanced_path, enhanced[0], samplerate=self.config['samplerate'])
 
             self.validation_bar.desc = 'validate[{}/{}][{}]'.format(
-                epoch, self.epochs + self.start_epoch-1, datetime.now().strftime("%Y-%m-%d-%H:%M"))
+                epoch, self.epochs + self.start_epoch - 1, datetime.now().strftime("%Y-%m-%d-%H:%M"))
 
             self.validation_bar.postfix = 'valid_loss={:.3f}, pesq={:.4f}'.format(
                 total_loss / step, total_pesq_score / step)
@@ -263,11 +288,10 @@ class Trainer:
 
         if self.rank == 0:
             self.writer.add_scalars(
-                'val_loss', {'val_loss': total_loss / step, 
+                'val_loss', {'val_loss': total_loss / step,
                              'pesq': total_pesq_score / step}, epoch)
 
         return total_loss / step, total_pesq_score / step
-
 
     def train(self):
         if self.resume:
@@ -282,7 +306,7 @@ class Trainer:
 
             self._set_eval_mode()
             valid_loss, score = self._validation_epoch(epoch)
-            
+
             if self.config['scheduler']['update_interval'] == 'epoch':
                 if self.config['scheduler']['use_plateau']:
                     self.scheduler.step(score)
@@ -294,11 +318,10 @@ class Trainer:
 
         if self.rank == 0:
             torch.save(self.state_dict_best,
-                    os.path.join(self.checkpoint_path,
-                    'best_model_{}.tar'.format(str(self.state_dict_best['epoch']).zfill(3))))
+                       os.path.join(self.checkpoint_path,
+                                    'best_model_{}.tar'.format(str(self.state_dict_best['epoch']).zfill(3))))
 
             print('------------Training for {} epochs is done!------------'.format(self.epochs))
-
 
 
 if __name__ == '__main__':
@@ -310,7 +333,7 @@ if __name__ == '__main__':
     os.environ["CUDA_VISIBLE_DEVICES"] = args.device
     args.world_size = len(args.device.split(','))
     config = OmegaConf.load(args.config)
-    
+
     if args.world_size > 1:
         torch.multiprocessing.spawn(
             run, args=(config, args,), nprocs=args.world_size, join=True)

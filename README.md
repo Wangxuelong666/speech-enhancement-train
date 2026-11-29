@@ -1,10 +1,6 @@
 # A code template for training DNN-based speech enhancement models.
 A training code template is highly valuable for deep learning engineers as it can significantly enhance their work efficiency. Despite different programmers have varying coding styles, some are excellent while others may not be as good. My philosophy is to prioritize simplicity. In this context, I am sharing a practical organizational structure for training code files in speech enhancement (SE). The primary focus is on keeping it concise and intuitive rather than aiming for comprehensiveness.
 
-## 🔥 News
-- [**2025-3-31**] Added a new branch named `plus` for better implementation. Please use this one directly.
-- [**2024-5-28**] Added a new branch named `pro` for better implementation.
-
 ## File Specification
 * `configs`: Configuration files for training and infernce.
 * `DNSMOS`: Pre-trained DNSMOS checkpoints from Microsoft.
@@ -36,11 +32,6 @@ When starting a new SE project, you should follow these steps:
 7. Run `evaluate.py`.
 
 ## Note
-1. The code is originally intended for Linux systems, and if you attempt to adapt it to the Windows platform, you may encounter certain issues:
-* Incompatibility of paths: The file paths used in Linux systems may not be compatible with the file paths in Windows.
-* Challenges in installing the pesq package: The process of installing the pesq package on Windows may not be straightforward and may require additional steps or configurations.
+1. 数据集在我的服务器上，因此本地看不到文件
+2. 本仓库的dataloader只适配vctk-demand数据集的训练，DNS3只支持盲测不支持训练
 
-2. Thanks for starring if you find this repo useful.
-
-## Acknowledgement
-This code template heavily borrows from the excellent [Sheffield_Clarity_CEC1_Entry](https://github.com/TuZehai/Sheffield_Clarity_CEC1_Entry) repository in many aspects.
