@@ -4,16 +4,14 @@ import torch
 import soundfile as sf
 from tqdm import tqdm
 from omegaconf import OmegaConf
-from models.gtcrn_end2end import GTCRN as Model
+# from models.gtcrn_end2end import GTCRN as Model
 # from models.gtcrn_end2end_half import GTCRN_Half as Model
 # from models.gtcrn_end2end_7_2 import GTCRN as Model
 # from models.gtcrn_end2end_7_5 import GTCRN_TLS as Model
 # from models.gtcrn_end2end_stream256 import GTCRN as Model
 # from models.gtcrn_end2end_crossband import GTCRN as Model
-# from models.gtcrn_end2end_half_bs import GTCRN_Half as Model #our best
-# from models.gtcrn_end2end_skip import GTCRN as Model
-# from models.gtcrn_end2end_learnable import GTCRN as Model
-# from models.gtcrn_end2end_tvconv import GTCRN_TVConv as Model
+# from models.gtcrn_end2end_learnable2 import GTCRN as Model
+from models.gtcrn_end2end_half_bs import GTCRN_Half as Model
 def main(args):
     cfg_infer = OmegaConf.load(args.config)
     cfg_network = OmegaConf.load(cfg_infer.network.config)
@@ -24,7 +22,7 @@ def main(args):
     os.makedirs(enh_folder, exist_ok=True)
 
     device = torch.device(f'cuda:{args.device}' if torch.cuda.is_available() else 'cpu')
-    # device = torch.device('cpu')
+
     model = Model(**cfg_network['network_config']).to(device)
     checkpoint = torch.load(cfg_infer.network.checkpoint, map_location=device)
     model.load_state_dict(checkpoint['model'])

@@ -1,9 +1,3 @@
-# Copyright (c) NXAI GmbH and its affiliates 2024
-# Author: Maximilian Beck
-# Licensed under the Apache License, Version 2.0
-# Adapted from xlstm/experiments/lr_scheduler.py
-# Source: https://github.com/NX-AI/xlstm
-
 import math
 from abc import abstractmethod
 from torch.optim import lr_scheduler
@@ -22,8 +16,8 @@ class BaseLRScheduler(lr_scheduler._LRScheduler):
     def reinitialize(self, **kwargs) -> None:
         """Reinitializes the learning rate scheduler."""
         raise NotImplementedError
-    
-    
+
+
 class LinearWarmupCosineAnnealingLR(BaseLRScheduler):
     def __init__(self, optimizer, warmup_steps, decay_until_step, max_lr, min_lr, last_epoch=-1):
         self.optimizer = optimizer

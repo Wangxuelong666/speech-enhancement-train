@@ -18,16 +18,14 @@ from torch.utils.tensorboard import SummaryWriter
 from distributed_utils import reduce_value
 
 # from models.gtcrn_end2end import GTCRN as Model
-# from models.gtcrn_end2end_half_bs import GTCRN_Half as Model
+from models.gtcrn_end2end_half_bs import GTCRN_Half as Model
 # from models.gtcrn_end2end_7_5 import GTCRN_TLS as Model
 # from models.gtcrn_end2end_7_2 import GTCRN as Model
 # from models.gtcrn_end2end_learnable2 import GTCRN as Model
-# from models.gtcrn_end2end_tvconv import GTCRN_TVConv as Model
-from models.gtcrn_end2end_skip import GTCRN as Model
-from loss_factory import HybridLoss_Mask as Loss
+# from loss_factory import HybridLoss_Mask as Loss
 # from loss_factory import HybridLoss_Mask_pesq as Loss
 # from loss_factory import HybridLoss_Mask_relu as Loss
-# from loss_factory import HybridLoss_Mask_pesq_relu as Loss
+from loss_factory import HybridLoss_Mask_pesq_relu as Loss
 # from loss_factory import MultiResolutionSTFTLoss as Loss
 from dataloader import DNS3Dataset as Dataset
 # from vctk_demand_dataloader import VCTKDEMANDDataset as Dataset
